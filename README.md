@@ -2,7 +2,7 @@
 
 > A synthetic-data-only GenAI system that extracts clinical facts from prior authorization requests, retrieves the correct medical policy version, evaluates each criterion with cited evidence, and routes cases to auto-approval, human clinical review, or request-for-information with an audit-grade record of every decision. **The system never auto-denies.**
 
-<<<<<<< HEAD
+ HEAD
 **Status:** Phase 1 complete , domain foundations and code mapping established. Building in public, one lab at a time.
 =======
 **Status:** Lab 0.1 complete ,first Groq API call working.
@@ -10,7 +10,7 @@
 
 **Important:** This project uses **synthetic data only**. It contains no real PHI, no real member data, and no real payer policies. It is a learning and portfolio project, not a production system.
 
-<<<<<<< HEAD
+ HEAD
 ---
 
 ## 1. Why this project exists
