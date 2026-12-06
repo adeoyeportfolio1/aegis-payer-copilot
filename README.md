@@ -2,10 +2,15 @@
 
 > A synthetic-data-only GenAI system that extracts clinical facts from prior authorization requests, retrieves the correct medical policy version, evaluates each criterion with cited evidence, and routes cases to auto-approval, human clinical review, or request-for-information with an audit-grade record of every decision. **The system never auto-denies.**
 
+<<<<<<< HEAD
 **Status:** Phase 1 complete , domain foundations and code mapping established. Building in public, one lab at a time.
+=======
+**Status:** Lab 0.1 complete ,first Groq API call working.
+>>>>>>> c41c8ffd6ebfb8eb53f85058a977f2b368af099e
 
 **Important:** This project uses **synthetic data only**. It contains no real PHI, no real member data, and no real payer policies. It is a learning and portfolio project, not a production system.
 
+<<<<<<< HEAD
 ---
 
 ## 1. Why this project exists
@@ -94,3 +99,10 @@ LangGraph routing:
    auto-approval candidate / human clinical review / request for information
       ↓
 Reviewer dashboard + audit log + evaluation metrics
+=======
+## How to run
+1. Install Python 3.12+.
+2. `pip install groq python-dotenv`
+3. Create `.env` with `GROQ_API_KEY=...`
+4. `python first_ai_call_groq.py`
+>>>>>>> c41c8ffd6ebfb8eb53f85058a977f2b368af099e
