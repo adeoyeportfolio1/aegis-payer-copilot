@@ -1,0 +1,14 @@
+{
+  "73721": {
+    "description": "MRI, lower extremity joint, without contrast",
+    "requires_prior_auth": true,
+    "policy_id": "POL-MRI-001",
+    "covered_diagnoses": ["M17.11", "S83.241A"]
+  },
+  "99213": {
+    "description": "Office visit, established patient",
+    "requires_prior_auth": false,
+    "policy_id": null,
+    "covered_diagnoses": []
+  }
+}
