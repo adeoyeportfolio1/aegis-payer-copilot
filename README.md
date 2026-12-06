@@ -2,7 +2,7 @@
 
 A synthetic-data-only GenAI project for payer prior authorization criteria matching.
 
-**Status:** Lab 0.1 complete — first Groq API call working.
+**Status:** Lab 0.1 complete ,first Groq API call working.
 
 ## Safety
 - Synthetic data only. No real PHI.
