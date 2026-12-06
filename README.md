@@ -1,4 +1,4 @@
-# Aegis — Payer Prior Authorization Criteria Matching Copilot
+# Aegis Payer Prior Authorization Criteria Matching Copilot
 
 > A synthetic-data-only GenAI system that extracts clinical facts from prior authorization requests, retrieves the correct medical policy version, evaluates each criterion with cited evidence, and routes cases to auto-approval, human clinical review, or request-for-information with an audit-grade record of every decision. **The system never auto-denies.**
 
