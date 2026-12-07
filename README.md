@@ -19,7 +19,7 @@ Payer prior authorization is one of the highest-friction workflows in healthcare
 
 This work is slow, inconsistent, and under increasing regulatory pressure. The project asks a narrower, defensible question:
 
-> Can an LLM-assisted system extract clinical facts, retrieve the correct policy version, evaluate each criterion with cited evidence, and route the case — while keeping every consequential decision deterministic and human-governed?
+> Can an LLM-assisted system extract clinical facts, retrieve the correct policy version, evaluate each criterion with cited evidence, and route the case while keeping every consequential decision deterministic and human governed?
 
 The goal is **not** to replace the clinical reviewer. The goal is to reduce reading and searching time, improve consistency, and produce an audit-grade record.
 
