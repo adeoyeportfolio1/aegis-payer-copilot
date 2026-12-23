@@ -106,3 +106,9 @@ Reviewer dashboard + audit log + evaluation metrics
 3. Create `.env` with `GROQ_API_KEY=...`
 4. `python first_ai_call_groq.py`
 >>>>>>> c41c8ffd6ebfb8eb53f85058a977f2b368af099e
+
+## Copyright and usage
+
+Copyright (c) 2026 ADEOYE. All rights reserved.
+
+No part of this project may be copied, reproduced, redistributed, sublicensed, sold, modified, or used to create derivative works without prior written permission from the copyright holder.
