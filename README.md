@@ -1,109 +1,265 @@
 # Aegis Payer Prior Authorization Criteria Matching Copilot
 
-> A synthetic-data-only GenAI system that extracts clinical facts from prior authorization requests, retrieves the correct medical policy version, evaluates each criterion with cited evidence, and routes cases to auto-approval, human clinical review, or request-for-information with an audit-grade record of every decision. **The system never auto-denies.**
+> A synthetic-data-only GenAI system that extracts clinical facts from prior authorization requests, retrieves the correct versioned medical policy, evaluates each criterion with cited evidence, and routes cases to auto-approval, human clinical review, or request-for-information — with an audit-grade record of every decision. **The system never auto-denies.**
 
- HEAD
-**Status:** Labs 0.1–3.1 complete (domain foundations, code mapping, clinical extraction, policy RAG). Next: Lab 4.1 — criterion evaluation with citations.
+[![Python](https://img.shields.io/badge/Python-3.14-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![Groq](https://img.shields.io/badge/LLM-Groq-F55036)](https://groq.com/)
+[![Pydantic](https://img.shields.io/badge/Validation-Pydantic%20v2-E92063)](https://docs.pydantic.dev/)
+[![Status](https://img.shields.io/badge/Labs%20complete-0.1%20%E2%86%92%203.1-success)]()
+[![Data](https://img.shields.io/badge/Data-100%25%20Synthetic-blueviolet)]()
 
-**Important:** This project uses **synthetic data only**. It contains no real PHI, no real member data, and no real payer policies. It is a learning and portfolio project, not a production system.
+**Status:** Labs 0.1–3.1 complete — domain foundations, code mapping, structured clinical extraction, and version-pinned policy retrieval. **Next:** Lab 4.1, criterion-by-criterion evaluation with cited evidence.
 
- HEAD
----
-
-## 1. Why this project exists
-
-Payer prior authorization is one of the highest-friction workflows in healthcare. A clinical reviewer must read provider documentation, identify codes, find the correct medical policy **and the correct policy version**, evaluate each policy criterion against the clinical evidence, and write a rationale that can survive appeal and regulatory review.
-
-This work is slow, inconsistent, and under increasing regulatory pressure. The project asks a narrower, defensible question:
-
-> Can an LLM-assisted system extract clinical facts, retrieve the correct policy version, evaluate each criterion with cited evidence, and route the case while keeping every consequential decision deterministic and human governed?
-
-The goal is **not** to replace the clinical reviewer. The goal is to reduce reading and searching time, improve consistency, and produce an audit-grade record.
+> ⚠️ **Synthetic data only.** No real PHI, no real member data, no real payer policies. Portfolio and learning project. Not a production system.
 
 ---
 
-## 2. The business problem
+## The problem, in three sentences
 
-### Company
-**Aegis Health Plan** : A fictional commercial health insurer with 800,000 members.
+A prior authorization reviewer reads provider documentation, finds the right medical policy **and the right version of it**, checks each policy criterion against the clinical evidence, and writes a rationale that must survive appeal. Average review time is **45–90 minutes**, roughly **20% of requests lack the documentation needed to decide**, and policies change often enough that reviewers sometimes apply an outdated version. CMS-0057-F now mandates hard decision timelines (7 days standard, 72 hours expedited), FHIR-based PA APIs by January 2027, human clinician review of any denial, and specific written denial reasons — all of which the manual workflow struggles to guarantee.
 
-### Department
-Utilization Management / Clinical Review.
-
-### Current manual process
-1. A provider submits a prior authorization request.
-2. A clinical reviewer reads the clinical documentation.
-3. The reviewer identifies the requested procedure, diagnosis, and member plan.
-4. The reviewer retrieves the correct medical policy for that procedure and plan.
-5. The reviewer evaluates the patient's clinical evidence against each policy criterion.
-6. The reviewer marks each criterion as **met**, **unmet**, or **uncertain**.
-7. The reviewer issues a determination: **approve**, **deny**, or **request more information**.
-8. The reviewer documents the rationale for audit and regulatory compliance.
-
-### Pain points
-- Average review time is **45–90 minutes per request**.
-- About **20% of requests lack sufficient documentation**.
-- Policies change frequently, and reviewers sometimes use outdated versions.
-- Regulatory timelines are tightening (CMS-0057-F).
-
-### Success metrics
-| Metric | Baseline | Target |
-|---|---|---|
-| Review time per request | 45–90 minutes | Under 10 minutes with AI assistance |
-| Criteria matching accuracy | Manual | 90%+ on synthetic golden set |
-| Groundedness of rationale | Manual | 95%+ with valid citations |
-| False approval rate | Unknown | 0% on mandatory unmet criteria |
-| Audit completeness | Partial | 100% of decisions have policy version, evidence, and rationale |
+This project asks a narrow, defensible question: **can an LLM-assisted system make the evidence↔criterion mapping explicit, version-pinned, and auditable — while keeping every consequential decision deterministic and human-governed?**
 
 ---
 
-## 3. Scope
+## Design principles
 
-### In scope
-- Synthetic prior authorization requests and synthetic medical policies.
-- Structured clinical extraction with confidence scores.
-- Policy retrieval with version pinning and metadata filtering.
-- Criterion-by-criterion evaluation with citations.
-- Deterministic aggregation and confidence scoring.
-- Routing to auto-approval candidate, human clinical review, or request for information.
-- Audit log and reviewer dashboard.
-- Evaluation report.
-
-### Out of scope
-- Real PHI or real member data.
-- Real payments or claims adjudication.
-- Production deployment to a real payer system.
-- Autonomous denial of care.
+| Design choice | Why it is the right call |
+|---|---|
+| **Never auto-denies.** The system emits `approve` or `pend`; denials always route to a clinician with a recommended rationale. | CMS-0057-F §3 requires a qualified clinician to review any denial. A demo that auto-denies is legally un-deployable in a real payer. |
+| **The final route is a Python rule, not an LLM call.** Per-criterion verdicts come from the model; the routing decision comes from deterministic code. | A routing decision made by a model is neither reproducible nor testable, and cannot guarantee "never auto-denies." A rule is all three. |
+| **Every verdict carries a verbatim evidence quote.** A `met`/`unmet` without a quote is rejected by the Pydantic validator and re-prompted with the error. | This is what turns a rationale into an audit-grade record — the exact thing CMS asks for when a denial is appealed. |
+| **Policy retrieval is version-pinned and metadata-filtered** by `(cpt_code, plan, effective_date)`, not similarity-only. | Similarity search will happily return the right policy's wrong version. Wrong-version drift is the single biggest appeal risk in PA review. |
+| **Synthetic data is a hard constraint.** Every policy, code, and request in the repo is generated. | No PHI ever touches the pipeline. Every example is reproducible and inspectable in full. |
 
 ---
 
-## 4. Architecture
+## The three hard parts
+
+### 1. The deterministic route
+
+After per-criterion verdicts are produced, the route is decided by pure Python:
+
+```python
+if any(v.status == "unmet" and v.mandatory for v in verdicts):
+    return Route("human_review", reason="mandatory_criterion_unmet")
+elif all(v.status == "met" and v.confidence > 0.8 for v in verdicts):
+    return Route("auto_approve_candidate")
+elif any(v.status == "uncertain" for v in verdicts):
+    return Route("human_review", reason="uncertain_criterion")
+else:
+    return Route("request_for_information")
+```
+
+The LLM is allowed to be uncertain. The **route** is not — it is a rule, so it is testable, reproducible, and cannot silently invert "never auto-denies." A model-in-the-loop route would be none of those.
+
+### 2. The validated quote
+
+The model returns strict JSON. If `evidence_quote` is missing, or `status` is not one of `{met, unmet, uncertain}`, the validator rejects the response and the prompt is retried with the validation error appended. The consequence: **a criterion cannot be marked `met` without a verbatim sentence from the request that supports it.** That is what makes the rationale survive appeal.
+
+### 3. The pinned version
+
+Retrieval is filtered by `effective_date <= request_date < next_effective_date` *before* any text matching. A reviewer on 2024-03-15 must retrieve `v2024.1`, not `v2023.4`. That single filter is the difference between "policy search" and "policy retrieval a payer can defend on appeal."
+
+---
+
+## Architecture
 
 ```text
-PA Request (synthetic FHIR / JSON)
-      ↓
-PII sanitization gateway (synthetic data only)
-      ↓
-Structured clinical extraction (LLM + Pydantic)
-      ↓
-Policy retrieval (hybrid: vector + keyword, metadata-filtered by code and plan)
-      ↓
-Criterion-by-criterion evaluation (LLM, with evidence citations)
-      ↓
-Deterministic aggregation + confidence scoring
-      ↓
-LangGraph routing:
-   auto-approval candidate / human clinical review / request for information
-      ↓
-Reviewer dashboard + audit log + evaluation metrics
+                    PA Request (synthetic FHIR / JSON)
+                                 │
+                                 ▼
+                    PII sanitization gateway  (synthetic-only guard)
+                                 │
+                                 ▼
+            ┌─────────────────────────────────────────┐
+            │  extract_clinical.py   (Lab 2.1 ✅)     │  Groq + Pydantic
+            │  Structured clinical facts + confidence │
+            └────────────────┬────────────────────────┘
+                             │
+                             ▼
+            ┌─────────────────────────────────────────┐
+            │  rag_policy.py         (Lab 3.1 ✅)     │  metadata-filtered
+            │  Version-pinned policy criteria         │  retrieval by
+            │  by (CPT, plan, effective_date)         │  code and plan
+            └────────────────┬────────────────────────┘
+                             │
+                             ▼
+            ┌─────────────────────────────────────────┐
+            │  evaluate_criteria.py  (Lab 4.1 — next) │  per-criterion
+            │  Verdicts with verbatim evidence +      │  verdicts,
+            │  citation; Pydantic-validated, re-prompt│  strict JSON
+            └────────────────┬────────────────────────┘
+                             │
+                             ▼
+            ┌─────────────────────────────────────────┐
+            │  aggregate.py          (Lab 4.2)        │  PURE PYTHON
+            │  Deterministic routing rules            │  no LLM in the
+            │                                         │  decision path
+            └────────────────┬────────────────────────┘
+                             │
+        ┌────────────────────┼────────────────────┐
+        ▼                    ▼                    ▼
+   auto-approve        human clinical        request for
+   candidate           review (never         information
+   (high confidence,   auto-denies —         (missing
+    all criteria met)  recommended           evidence)
+                       rationale)
+        │                    │                    │
+        └────────────────────┼────────────────────┘
+                             │
+                             ▼
+            ┌─────────────────────────────────────────┐
+            │  Audit log + reviewer dashboard         │  Labs 4.4–4.5
+            │  Every decision: policy version,        │
+            │  evidence quotes, confidence score      │
+            └─────────────────────────────────────────┘
+```
+
+---
+
+## What is built, lab by lab
+
+### Lab 0.1 — Business problem, architecture, README
+`README.md`, `docs/01-business-problem.md`, `docs/02-architecture.md`
+
+### Lab 1.1 — PA lifecycle
+`docs/07-pa-lifecycle.md` — the eight manual steps a reviewer performs, mapped to where the AI assists and where the human must stay in the loop.
+
+### Lab 1.2 — CPT / ICD-10 code lookup and PA logic
+`code_lookup.py`, `data/codes.json`
+
+```text
+PASTE_CODE_LOOKUP_OUTPUT_HERE
+```
+
+### Lab 1.3 — Synthetic medical policy (MRI, CPT 73721)
+`data/policies/policy_73721.md` — **4 criteria, 1 mandatory, version `v2024.1`**, structured the way a real payer policy is structured. Fully synthetic.
+
+### Lab 1.4 — CMS-0057-F regulatory constraints
+`docs/08-regulatory-constraints.md` — the four rules that shape the architecture:
+
+| Rule | Constraint | What it forced in the design |
+|---|---|---|
+| Decision timeline | Standard 7 days, expedited 72 hours | Low-confidence cases route to a human immediately rather than piling up |
+| FHIR APIs (Da Vinci PAS) | Required by Jan 1, 2027 | Data models must map to `Claim`, `ClaimResponse`, `ServiceRequest` |
+| Human-in-the-loop | AI **cannot** be the sole basis for a denial | System emits `approve` or `pend`; denial always routes to a clinician |
+| Audit + transparency | Specific denial reasons required | Every decision logs policy version, exact evidence cited, and confidence |
+
+### Lab 2.1 — Structured clinical extraction
+`extract_clinical.py` — Groq + Pydantic. Pulls structured clinical facts (with per-field confidence) out of a free-text synthetic request.
+
+```text
+PASTE_EXTRACT_CLINICAL_OUTPUT_HERE
+```
+
+### Lab 3.1 — Version-pinned policy retrieval
+`rag_policy.py` — retrieves the applicable policy criteria for `(cpt_code, plan, effective_date)`. Keyword and metadata-filtered; hybrid vector retrieval is scoped to Lab 5.x.
+
+```text
+PASTE_RAG_POLICY_OUTPUT_HERE
+```
+
+---
+
+## Failure modes designed against
+
+| Failure mode | How it is prevented |
+|---|---|
+| **Wrong policy version applied** | Retrieval is filtered by `effective_date` before text matching — not similarity search on an unpinned corpus |
+| **Approval on an unmet mandatory criterion** | Deterministic rule: any mandatory `unmet` → route to human, regardless of confidence |
+| **Hallucinated rationale** | Evidence quote is required and Pydantic-validated; missing quote triggers a re-prompt, never an accepted verdict |
+| **Prompt injection flips a denial** | Route function has no `deny` branch to flip. Prompt text cannot add one |
+| **Reviewer skips the audit trail** | Every decision record carries policy version, cited evidence, and confidence score — generated as a byproduct of the route, not hand-typed |
+| **Expedited request stalls behind a low-confidence case** | Low-confidence cases route to a human immediately instead of retrying the LLM |
+
+---
+
+## Success metrics
+
+| Metric | Baseline | Target | Status |
+|---|---|---|---|
+| Review time per request | 45–90 min | <10 min with AI assistance | Lab 4.x |
+| Criteria matching accuracy | Manual | 90%+ on synthetic golden set | Lab 4.6 |
+| Rationale groundedness | Manual | 95%+ valid citations | Lab 4.1 next |
+| **False approval on mandatory-unmet criteria** | Unknown | **0%** | Enforced by the deterministic rule |
+| Audit completeness | Partial | 100% (version + evidence + rationale) | Lab 4.4 |
+
+---
+
+## Repository layout
+
+```text
+aegis-payer-copilot/
+├── README.md
+├── requirements.txt              groq, python-dotenv, pydantic
+├── .env                          gitignored — GROQ_API_KEY
+├── first_ai_call_groq.py         Lab 0.1 — prove Groq integration works
+├── code_lookup.py                Lab 1.2 — CPT/ICD-10 lookup + PA logic
+├── extract_clinical.py           Lab 2.1 — structured extraction (Groq + Pydantic)
+├── rag_policy.py                 Lab 3.1 — version-pinned policy retrieval
+├── data/
+│   ├── codes.json
+│   └── policies/
+│       └── policy_73721.md       synthetic MRI policy — 4 criteria, v2024.1
+└── docs/
+    ├── 01-business-problem.md
+    ├── 02-architecture.md
+    ├── 03-lab-journal.md
+    ├── 04-prompt-journal.md
+    ├── 05-evaluation-plan.md
+    ├── 06-decisions-and-tradeoffs.md
+    ├── 07-pa-lifecycle.md
+    └── 08-regulatory-constraints.md
+```
+
+---
+
 ## How to run
-1. Install Python 3.12+.
-2. `pip install groq python-dotenv`
-3. Create `.env` with `GROQ_API_KEY=...`
-4. `python first_ai_call_groq.py`
+
+```powershell
+git clone https://github.com/myportfolio19/aegis-payer-copilot
+cd aegis-payer-copilot
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# Add your Groq key (synthetic data only — no PHI)
+"GROQ_API_KEY=your_key_here" | Set-Content .env
+
+# Verify each stage
+python first_ai_call_groq.py       # Groq responds
+python code_lookup.py              # CPT/ICD-10 → policy lookup
+python extract_clinical.py         # structured facts from synthetic request
+python rag_policy.py               # version-pinned policy criteria
+```
+
+Tested on Windows / PowerShell with Python 3.14.
+
+---
+
+## Roadmap
+
+| Lab | Title | Status |
+|---|---|---|
+| 0.1 | Business problem + architecture | ✅ |
+| 1.1 | PA lifecycle | ✅ |
+| 1.2 | Code lookup + PA logic | ✅ |
+| 1.3 | Synthetic medical policy | ✅ |
+| 1.4 | CMS-0057-F constraints | ✅ |
+| 2.1 | Structured clinical extraction | ✅ |
+| 3.1 | Version-pinned policy retrieval | ✅ |
+| **4.1** | **Criterion evaluation with cited evidence** | **next** |
+| 4.2 | Deterministic aggregation + confidence scoring | ⬜ |
+| 4.3 | LangGraph routing across the three outcomes | ⬜ |
+| 4.4 | Audit log with policy version, evidence, confidence | ⬜ |
+| 4.5 | Reviewer dashboard | ⬜ |
+| 4.6 | Evaluation report + synthetic golden set | ⬜ |
+| 5.x | Hybrid vector + keyword retrieval, PII gateway, version-pinning hardening | ⬜ |
+
+---
 
 ## Copyright and usage
 
-Copyright (c) 2026 ADEOYE. All rights reserved.
-
-No part of this project may be copied, reproduced, redistributed, sublicensed, sold, modified, or used to create derivative works without prior written permission from the copyright holder.
+Copyright (C) Adeleke Adeoye. All rights reserved.
+Synthetic data only. No real PHI, member data, or payer policies.s
